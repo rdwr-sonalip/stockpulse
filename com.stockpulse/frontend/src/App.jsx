@@ -33,7 +33,7 @@ function ProductRow({ product, runAction, busy, canManage }) {
           ? `Order recorded for ${product.name}; existing recommendation work is active.`
           : `Order recorded for ${product.name}.${result.recommendationJobId ? ' Recommendation queued.' : ''}`;
       } catch (error) {
-        if (error.status >= 400 && error.status < 500) sessionStorage.removeItem(storageKey);
+        if (!previous && error.status >= 400 && error.status < 500) sessionStorage.removeItem(storageKey);
         throw error;
       }
     });

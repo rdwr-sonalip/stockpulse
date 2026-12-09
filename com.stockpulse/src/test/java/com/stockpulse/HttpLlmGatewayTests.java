@@ -1,6 +1,7 @@
 package com.stockpulse;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -15,6 +16,36 @@ import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 
 class HttpLlmGatewayTests {
+    @Test
+    void oversizedErrorResponsesUseHttpStatusForClassification() throws Exception {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        for (int status : new int[] {401, 429, 503}) {
+            server.createContext("/" + status + "/v1/chat/completions", exchange -> {
+                byte[] response = new byte[1_000_001];
+                exchange.sendResponseHeaders(status, response.length);
+                try (var output = exchange.getResponseBody()) { output.write(response); }
+                catch (java.io.IOException ignored) {
+                    // The client may cancel after the size limit.
+                }
+            });
+        }
+        server.start();
+        try {
+            LlmProperties properties = new LlmProperties();
+            properties.setProvider("ollama");
+            properties.setModel("test-model");
+            HttpLlmGateway gateway = new HttpLlmGateway(properties, new ObjectMapper());
+            for (int status : new int[] {401, 429, 503}) {
+                properties.setBaseUrl("http://127.0.0.1:" + server.getAddress().getPort() + "/" + status);
+                AdvisorException error = assertThrows(AdvisorException.class, () -> gateway.generate("prompt"));
+                assertEquals("LLM provider returned HTTP " + status, error.getMessage());
+                assertEquals(status != 401, error.isRetryable());
+            }
+        } finally {
+            server.stop(0);
+        }
+    }
+
     @Test
     void oversizedResponseIsRejected() throws Exception {
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -38,7 +69,7 @@ class HttpLlmGatewayTests {
             assertTrue(exception.getMessage().contains("exceeds size limit")
                     || (exception.getCause() != null
                         && exception.getCause().getMessage().contains("exceeds size limit")));
-            assertTrue(!exception.isRetryable());
+            assertFalse(exception.isRetryable());
         } finally {
             server.stop(0);
         }

@@ -84,7 +84,7 @@ public class RecommendationProcessor {
     @Transactional
     public void fail(String jobId) {
         RecommendationJob job = jobs.findForUpdate(jobId).orElseThrow();
-        if (JobStatus.PENDING.name().equals(job.getStatus())) {
+        if (JobStatus.PENDING.name().equals(job.getStatus()) && !"AI".equals(job.getStrategy())) {
             job.fail("Rule-based recommendation processing failed; see server logs.");
             guards.deleteAll(guards.findByJobId(jobId));
         }

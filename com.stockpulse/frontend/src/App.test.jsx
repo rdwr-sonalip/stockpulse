@@ -72,6 +72,34 @@ describe('merchandising console', () => {
     await waitFor(() => expect(sessionStorage.getItem('stockpulse-order-PRD-003')).toBeNull());
   });
 
+  it('keeps an uncertain order key across rejected retry attempts', async () => {
+    vi.spyOn(crypto, 'randomUUID').mockReturnValue('fixed-id');
+    api.order.mockRejectedValueOnce(new ApiError('Network unavailable', 0))
+      .mockRejectedValueOnce(new ApiError('Access denied', 403))
+      .mockRejectedValueOnce(new ApiError('Conflict', 409));
+    render(<App />);
+    await screen.findByText('SKU-APP-001');
+    for (const message of ['Network unavailable', 'Access denied', 'Conflict']) {
+      fireEvent.click(screen.getByRole('button', { name: 'Simulate sale' }));
+      await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent(message));
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Simulate sale' })).toBeEnabled());
+      expect(JSON.parse(sessionStorage.getItem('stockpulse-order-PRD-003')).key).toBe('fixed-id');
+    }
+    fireEvent.click(screen.getByRole('button', { name: 'Simulate sale' }));
+    await waitFor(() => expect(api.order).toHaveBeenCalledTimes(4));
+    expect(api.order).toHaveBeenNthCalledWith(4, 'PRD-003', 1, 'fixed-id');
+    await waitFor(() => expect(sessionStorage.getItem('stockpulse-order-PRD-003')).toBeNull());
+  });
+
+  it('clears a key when the first order attempt is rejected', async () => {
+    api.order.mockRejectedValueOnce(new ApiError('Insufficient stock', 409));
+    render(<App />);
+    await screen.findByText('SKU-APP-001');
+    fireEvent.click(screen.getByRole('button', { name: 'Simulate sale' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Insufficient stock');
+    expect(sessionStorage.getItem('stockpulse-order-PRD-003')).toBeNull();
+  });
+
   it('shows manual request conflicts and stale review errors', async () => {
     api.recommend.mockRejectedValue(new ApiError('Active recommendation work exists', 409));
     api.review.mockRejectedValue(new ApiError('Suggestion is stale; request a new recommendation', 409));

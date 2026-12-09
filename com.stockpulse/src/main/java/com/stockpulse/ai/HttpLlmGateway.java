@@ -60,12 +60,9 @@ public class HttpLlmGateway implements LlmGateway {
             if (liteLlm) request.header("product", config.getProduct());
             HttpResponse<byte[]> response = client.send(
                     request.POST(HttpRequest.BodyPublishers.ofString(mapper.writeValueAsString(payload))).build(),
-                    info -> new LimitedBodySubscriber());
+                    info -> new LimitedBodySubscriber(info.statusCode()));
             if (response.statusCode() < 200 || response.statusCode() >= 300) {
-                int status = response.statusCode();
-                String message = "LLM provider returned HTTP " + status;
-                if (status == 408 || status == 429 || status >= 500) throw new AdvisorException(message);
-                throw AdvisorException.permanent(message);
+                throw statusFailure(response.statusCode());
             }
             if (response.body().length > MAX_RESPONSE_BYTES) throw AdvisorException.permanent("LLM response exceeds size limit");
             JsonNode root = mapper.readTree(response.body());
@@ -83,7 +80,10 @@ public class HttpLlmGateway implements LlmGateway {
             throw new AdvisorException("LLM provider returned invalid JSON", exception);
         } catch (IOException exception) {
             for (Throwable cause = exception; cause != null; cause = cause.getCause()) {
-                if (cause instanceof ResponseTooLargeException) {
+                if (cause instanceof ResponseTooLargeException oversized) {
+                    if (oversized.status < 200 || oversized.status >= 300) {
+                        throw statusFailure(oversized.status);
+                    }
                     throw AdvisorException.permanent("LLM response exceeds size limit");
                 }
             }
@@ -91,12 +91,20 @@ public class HttpLlmGateway implements LlmGateway {
         }
     }
 
+    private static AdvisorException statusFailure(int status) {
+        String message = "LLM provider returned HTTP " + status;
+        return status == 408 || status == 429 || status >= 500
+                ? new AdvisorException(message) : AdvisorException.permanent(message);
+    }
+
     private static class LimitedBodySubscriber implements HttpResponse.BodySubscriber<byte[]> {
             private final HttpResponse.BodySubscriber<byte[]> delegate = HttpResponse.BodySubscribers.ofByteArray();
+            private final int status;
             private Flow.Subscription subscription;
             private long bytes;
             private boolean stopped;
 
+            LimitedBodySubscriber(int status) { this.status = status; }
             @Override public CompletionStage<byte[]> getBody() { return delegate.getBody(); }
             @Override public void onSubscribe(Flow.Subscription value) {
                 subscription = value;
@@ -108,7 +116,7 @@ public class HttpLlmGateway implements LlmGateway {
                 if (bytes > MAX_RESPONSE_BYTES) {
                     stopped = true;
                     subscription.cancel();
-                    delegate.onError(new ResponseTooLargeException());
+                    delegate.onError(new ResponseTooLargeException(status));
                 } else {
                     delegate.onNext(buffers);
                 }
@@ -122,6 +130,10 @@ public class HttpLlmGateway implements LlmGateway {
     }
 
     private static class ResponseTooLargeException extends IOException {
-        ResponseTooLargeException() { super("LLM response exceeds size limit"); }
+        private final int status;
+        ResponseTooLargeException(int status) {
+            super("LLM response exceeds size limit");
+            this.status = status;
+        }
     }
 }
