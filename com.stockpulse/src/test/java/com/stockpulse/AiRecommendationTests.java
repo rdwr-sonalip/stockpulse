@@ -7,8 +7,13 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.stockpulse.ai.LlmGateway;
+import com.stockpulse.ai.AdvisorException;
 import com.stockpulse.domain.recommendation.PricingStrategyType;
 import com.stockpulse.domain.recommendation.RecommendationJob;
 import com.stockpulse.repository.PricingSuggestionRepository;
@@ -23,7 +28,9 @@ import java.math.BigDecimal;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.jdbc.core.JdbcTemplate;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
@@ -38,6 +45,7 @@ import java.time.Instant;
         "stockpulse.llm.base-url=http://localhost:11434",
         "stockpulse.llm.model=test-model"
 })
+@AutoConfigureMockMvc
 class AiRecommendationTests {
     @Autowired StrategySettingsService settings;
     @Autowired RecommendationRequestService requests;
@@ -48,6 +56,7 @@ class AiRecommendationTests {
     @Autowired RecommendationGuardRepository guards;
     @Autowired ProductRepository products;
     @Autowired JdbcTemplate jdbc;
+    @Autowired MockMvc mvc;
     @MockitoBean LlmGateway gateway;
 
     @Test
@@ -102,6 +111,34 @@ class AiRecommendationTests {
         assertFalse(reorder.findByJobId(job.getId()).isPresent());
         assertTrue(guards.findByJobId(job.getId()).isEmpty());
         settings.update(PricingStrategyType.RULE_BASED);
+    }
+
+    @Test
+    void permanentProviderFailureFailsImmediatelyWithoutFallback() throws Exception {
+        settings.update(PricingStrategyType.AI);
+        try {
+            RecommendationJob job = requests.requestManual("PRD-004");
+            when(gateway.generate(anyString())).thenThrow(AdvisorException.permanent("LLM provider returned HTTP 401"));
+            processor.process(job.getId());
+            RecommendationJob failed = jobs.findById(job.getId()).orElseThrow();
+            assertEquals("FAILED", failed.getStatus());
+            assertEquals(1, failed.getAttempts());
+            assertEquals("Permanent: LLM provider returned HTTP 401", failed.getLastError());
+            assertEquals(null, failed.getNextAttemptAt());
+            assertTrue(guards.findByJobId(job.getId()).isEmpty());
+            assertTrue(pricing.findByJobId(job.getId()).isEmpty());
+            assertTrue(reorder.findByJobId(job.getId()).isEmpty());
+            verify(gateway, times(1)).generate(anyString());
+            mvc.perform(get("/api/recommendation-jobs").param("status", "FAILED")
+                            .with(user("viewer").roles("VIEWER")))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$[?(@.id == '" + job.getId() + "')].lastError")
+                            .value(org.hamcrest.Matchers.hasItem("Permanent: LLM provider returned HTTP 401")))
+                    .andExpect(jsonPath("$[?(@.id == '" + job.getId() + "')].attempts")
+                            .value(org.hamcrest.Matchers.hasItem(1)));
+        } finally {
+            settings.update(PricingStrategyType.RULE_BASED);
+        }
     }
 
     @Test

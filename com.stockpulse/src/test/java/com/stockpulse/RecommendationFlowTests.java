@@ -54,7 +54,19 @@ class RecommendationFlowTests extends AuthenticatedMvcTest {
         assertEquals("COMPLETED", job.getStatus());
         mvc.perform(get("/api/recommendations").param("status", "PENDING"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$[?(@.jobId == '" + job.getId() + "')]").isArray());
+                .andExpect(jsonPath("$[?(@.jobId == '" + job.getId() + "')]").isArray())
+                .andExpect(jsonPath("$[?(@.type == 'PRICING')].recommendedPrice").isNotEmpty())
+                .andExpect(jsonPath("$[?(@.type == 'PRICING')].priceAtGeneration").isNotEmpty())
+                .andExpect(jsonPath("$[?(@.type == 'REORDER')].recommendedQuantity").isNotEmpty())
+                .andExpect(jsonPath("$[?(@.type == 'REORDER')].stockAtGeneration").isNotEmpty())
+                .andExpect(jsonPath("$[0].id").isString())
+                .andExpect(jsonPath("$[0].productId").isString())
+                .andExpect(jsonPath("$[0].source").value("AUTO"))
+                .andExpect(jsonPath("$[0].strategy").value("RULE_BASED"))
+                .andExpect(jsonPath("$[0].status").value("PENDING"))
+                .andExpect(jsonPath("$[0].triggerReasons").isArray())
+                .andExpect(jsonPath("$[0].reasoning").isString())
+                .andExpect(jsonPath("$[0].createdAt").isString());
         mvc.perform(post("/api/pricing-suggestions/{id}/accept", price.getId())
                         .contentType(MediaType.APPLICATION_JSON).content("{\"note\":\"Approved\"}"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("ACCEPTED"));

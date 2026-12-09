@@ -103,14 +103,37 @@ class CloudLlmGatewayTests {
             AdvisorException malformed = assertThrows(AdvisorException.class, () ->
                     new HttpLlmGateway(properties(provider), mapper, responding(200, "{")).generate("prompt"));
             assertTrue(malformed.getMessage().contains("invalid JSON"));
+            assertTrue(malformed.isRetryable());
             AdvisorException noContent = assertThrows(AdvisorException.class, () ->
                     new HttpLlmGateway(properties(provider), mapper, responding(200, "{}")).generate("prompt"));
             assertTrue(noContent.getMessage().contains("no content"));
             LlmProperties incomplete = properties(provider);
             incomplete.setApiKey("");
-            assertThrows(AdvisorException.class, () ->
+            AdvisorException configuration = assertThrows(AdvisorException.class, () ->
                     new HttpLlmGateway(incomplete, mapper, mock(HttpClient.class)).generate("prompt"));
+            assertFalse(configuration.isRetryable());
         }
+
+    }
+
+    @Test
+    void classifiesHttpFailuresAndTransportErrors() throws Exception {
+        for (int status : new int[] {400, 401, 403, 404, 422}) {
+            AdvisorException error = assertThrows(AdvisorException.class, () ->
+                    new HttpLlmGateway(properties("groq"), mapper, responding(status, "{}")).generate("prompt"));
+            assertFalse(error.isRetryable(), "HTTP " + status);
+        }
+        for (int status : new int[] {408, 429, 500, 503}) {
+            AdvisorException error = assertThrows(AdvisorException.class, () ->
+                    new HttpLlmGateway(properties("groq"), mapper, responding(status, "{}")).generate("prompt"));
+            assertTrue(error.isRetryable(), "HTTP " + status);
+        }
+        HttpClient client = mock(HttpClient.class);
+        when(client.send(any(HttpRequest.class), any(HttpResponse.BodyHandler.class)))
+                .thenThrow(new java.net.http.HttpTimeoutException("timeout"));
+        AdvisorException timeout = assertThrows(AdvisorException.class, () ->
+                new HttpLlmGateway(properties("groq"), mapper, client).generate("prompt"));
+        assertTrue(timeout.isRetryable());
     }
 
     private LlmProperties properties(String provider) {

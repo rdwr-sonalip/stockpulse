@@ -1,5 +1,6 @@
 package com.stockpulse.ai;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
@@ -38,7 +39,7 @@ public class HttpLlmGateway implements LlmGateway {
 
     @Override
     public String generate(String prompt) {
-        if (!config.isConfigured()) throw new AdvisorException("LLM provider configuration is incomplete");
+        if (!config.isConfigured()) throw AdvisorException.permanent("LLM provider configuration is incomplete");
         boolean gemini = config.getProvider().equals("gemini");
         boolean liteLlm = config.getProvider().equals("litellm");
         String base = config.getBaseUrl().replaceAll("/+$", "");
@@ -61,9 +62,12 @@ public class HttpLlmGateway implements LlmGateway {
                     request.POST(HttpRequest.BodyPublishers.ofString(mapper.writeValueAsString(payload))).build(),
                     info -> new LimitedBodySubscriber());
             if (response.statusCode() < 200 || response.statusCode() >= 300) {
-                throw new AdvisorException("LLM provider returned HTTP " + response.statusCode());
+                int status = response.statusCode();
+                String message = "LLM provider returned HTTP " + status;
+                if (status == 408 || status == 429 || status >= 500) throw new AdvisorException(message);
+                throw AdvisorException.permanent(message);
             }
-            if (response.body().length > MAX_RESPONSE_BYTES) throw new AdvisorException("LLM response exceeds size limit");
+            if (response.body().length > MAX_RESPONSE_BYTES) throw AdvisorException.permanent("LLM response exceeds size limit");
             JsonNode root = mapper.readTree(response.body());
             if (root == null) throw new AdvisorException("LLM provider response is empty");
             JsonNode text = gemini ? root.path("candidates").path(0).path("content").path("parts").path(0).path("text")
@@ -75,8 +79,15 @@ public class HttpLlmGateway implements LlmGateway {
         } catch (InterruptedException exception) {
             Thread.currentThread().interrupt();
             throw new AdvisorException("LLM request interrupted", exception);
+        } catch (JsonProcessingException exception) {
+            throw new AdvisorException("LLM provider returned invalid JSON", exception);
         } catch (IOException exception) {
-            throw new AdvisorException("LLM request failed or returned invalid JSON", exception);
+            for (Throwable cause = exception; cause != null; cause = cause.getCause()) {
+                if (cause instanceof ResponseTooLargeException) {
+                    throw AdvisorException.permanent("LLM response exceeds size limit");
+                }
+            }
+            throw new AdvisorException("LLM request failed", exception);
         }
     }
 
@@ -97,7 +108,7 @@ public class HttpLlmGateway implements LlmGateway {
                 if (bytes > MAX_RESPONSE_BYTES) {
                     stopped = true;
                     subscription.cancel();
-                    delegate.onError(new IOException("LLM response exceeds size limit"));
+                    delegate.onError(new ResponseTooLargeException());
                 } else {
                     delegate.onNext(buffers);
                 }
@@ -108,5 +119,9 @@ public class HttpLlmGateway implements LlmGateway {
             @Override public void onComplete() {
                 if (!stopped) { stopped = true; delegate.onComplete(); }
         }
+    }
+
+    private static class ResponseTooLargeException extends IOException {
+        ResponseTooLargeException() { super("LLM response exceeds size limit"); }
     }
 }

@@ -27,7 +27,16 @@ class ProductApiTests extends AuthenticatedMvcTest {
     void seedAndProductLookup() throws Exception {
         mvc.perform(get("/api/products"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$", hasSize(8)));
+                .andExpect(jsonPath("$", hasSize(8)))
+                .andExpect(jsonPath("$[0].id").isString())
+                .andExpect(jsonPath("$[0].sku").isString())
+                .andExpect(jsonPath("$[0].name").isString())
+                .andExpect(jsonPath("$[0].category").isString())
+                .andExpect(jsonPath("$[0].currentPrice").isNumber())
+                .andExpect(jsonPath("$[0].currency").isString())
+                .andExpect(jsonPath("$[0].stockLevel").isNumber())
+                .andExpect(jsonPath("$[0].reorderThreshold").isNumber())
+                .andExpect(jsonPath("$[0].status").isString());
         mvc.perform(get("/api/products/PRD-003"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.stockLevel").value(8))
@@ -45,7 +54,9 @@ class ProductApiTests extends AuthenticatedMvcTest {
                             .contentType(MediaType.APPLICATION_JSON).content("{\"quantity\":1}"))
                     .andExpect(i == 0 ? status().isCreated() : status().isOk())
                     .andExpect(jsonPath("$.stockBefore").value(8))
-                    .andExpect(jsonPath("$.stockAfter").value(7));
+                    .andExpect(jsonPath("$.stockAfter").value(7))
+                    .andExpect(jsonPath("$.recommendationJobId").isString())
+                    .andExpect(jsonPath("$.activeWorkSuppressed").value(false));
         }
         mvc.perform(get("/api/products/PRD-003"))
                 .andExpect(jsonPath("$.stockLevel").value(7));

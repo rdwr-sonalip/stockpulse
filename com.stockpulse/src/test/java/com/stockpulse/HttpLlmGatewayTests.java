@@ -38,6 +38,7 @@ class HttpLlmGatewayTests {
             assertTrue(exception.getMessage().contains("exceeds size limit")
                     || (exception.getCause() != null
                         && exception.getCause().getMessage().contains("exceeds size limit")));
+            assertTrue(!exception.isRetryable());
         } finally {
             server.stop(0);
         }

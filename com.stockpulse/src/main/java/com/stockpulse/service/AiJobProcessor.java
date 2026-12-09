@@ -52,10 +52,10 @@ public class AiJobProcessor {
             transactions.executeWithoutResult(status -> complete(claim, advice));
         } catch (AdvisorException exception) {
             log.warn("AI job {} failed validation or provider request: {}", id, exception.getMessage());
-            transactions.executeWithoutResult(status -> handleFailure(claim, exception.getMessage()));
+            transactions.executeWithoutResult(status -> handleFailure(claim, exception.getMessage(), exception.isRetryable()));
         } catch (RuntimeException exception) {
             log.error("AI job {} processing failed", id, exception);
-            transactions.executeWithoutResult(status -> handleFailure(claim, "Unexpected AI processing error"));
+            transactions.executeWithoutResult(status -> handleFailure(claim, "Unexpected AI processing error", true));
         }
     }
 
@@ -69,7 +69,7 @@ public class AiJobProcessor {
                 && job.getLeaseUntil() != null && !job.getLeaseUntil().isAfter(now));
         if (!available) return null;
         if (job.getAttempts() >= MAX_ATTEMPTS) {
-            job.fail("AI job exhausted its attempts after an expired lease.");
+            job.fail("Retryable: AI job exhausted its attempts after an expired lease.");
             guards.deleteAll(guards.findByJobId(id));
             return null;
         }
@@ -96,15 +96,16 @@ public class AiJobProcessor {
         job.complete();
     }
 
-    private void handleFailure(Claim claim, String error) {
+    private void handleFailure(Claim claim, String error, boolean retryable) {
         RecommendationJob job = jobs.findForUpdate(claim.job().getId()).orElseThrow();
         if (!owns(job, claim.token())) return;
-        if (job.getAttempts() >= MAX_ATTEMPTS) {
-            job.fail(error);
+        String classifiedError = (retryable ? "Retryable: " : "Permanent: ") + error;
+        if (!retryable || job.getAttempts() >= MAX_ATTEMPTS) {
+            job.fail(classifiedError);
             guards.deleteAll(guards.findByJobId(job.getId()));
         } else {
             Duration delay = job.getAttempts() == 1 ? Duration.ofSeconds(5) : Duration.ofSeconds(30);
-            job.retry(error, Instant.now().plus(delay));
+            job.retry(classifiedError, Instant.now().plus(delay));
         }
     }
 
