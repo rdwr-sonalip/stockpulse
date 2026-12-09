@@ -2,6 +2,8 @@
 
 StockPulse is being built incrementally. The backend provides a seeded catalog, simulated orders, signal detection, asynchronous rule-based and AI suggestions, manual requests, and approval endpoints. The React console provides a local merchandising workspace with local demo accounts.
 
+See [ADR.md](ADR.md) for the architecture decisions, alternatives, and trade-offs.
+
 Strategy settings are persisted and captured on both automatic and manual jobs. `GET /api/settings/strategy` reads the setting; `PUT /api/settings/strategy` accepts `{"pricingStrategy":"RULE_BASED"}` or `{"pricingStrategy":"AI"}`. Switching affects new jobs only. AI selection requires valid provider configuration. Only an admin can change settings.
 
 ## AI advisor configuration
